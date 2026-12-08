@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CarFrame</title>
+<meta name="claude:search" content="Herramienta experimental para iPhone que toma cuadros de un video local y los manda como portada de la pantalla Reproduciendo (Now Playing) de CarPlay usando la API Media Session de Safari. Trae un modo de prueba que mide cada cuánto se actualiza la imagen en el radio, subtítulos SRT/VTT y control desde los botones del carro. Se ve como la pantalla de un estéreo de auto con la portada en vivo.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="CarFrame">
+<style>
+/* VOICE: laboratorio de garage, preciso y juguetón. IDEA: la pantalla "Reproduciendo" de CarPlay en el tablero.
+   PICTURE: un estéreo con la portada en vivo, igual a lo que verá el radio. COLOUR/TYPE: tablero negro, cristal azul nocturno, rojo de "Reproduciendo"; SF del sistema.
+   LAYOUT: una columna; estéreo arriba, fuente, ajustes, números y ayuda debajo. */
+:root{color-scheme:light dark;--bg:light-dark(#eceef2,#0b0c0f);--ink:light-dark(#121317,#f1f2f5);--mute:light-dark(#5b6070,#9aa0ad);--card:light-dark(#ffffff,#15171c);--line:light-dark(#d8dbe2,#272a32);--acc:#ff375f;--ok:light-dark(#0a7d4f,#3ddc97);--warn:light-dark(#b5430b,#ffb067)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,4vw,40px) max(5vw,16px)}.wrap{max-width:760px;margin:0 auto}
+h1,h2{line-height:1.08;text-wrap:balance;margin:0}h2{font-size:22px;margin-bottom:12px}small,.mute{color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{padding-bottom:6px}.top h1{font-size:clamp(32px,7vw,46px);letter-spacing:-.02em}.top p{margin:6px 0 0;max-width:60ch;color:var(--mute)}
+</style>
+<header class="band top"><div class="wrap">
+  <h1>CarFrame</h1>
+  <p>Manda cuadros de un video a la portada de "Reproduciendo" en CarPlay, sin jailbreak y con puras APIs públicas de Safari. Es un experimento: úsalo solo estacionado.</p>
+</div></header>
+
+<style>
+.unit{padding:12px max(5vw,16px) 4px}
+.bezel{max-width:760px;margin:0 auto;background:linear-gradient(#1d1f25,#0a0b0d);border-radius:24px;padding:14px;box-shadow:0 26px 40px -22px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.08)}
+.screen{border-radius:14px;background:radial-gradient(120% 90% at 15% 0%,#1d3a70,#0b1632 58%,#060b1a);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:20px;padding:18px;align-items:center;color:#f3f6ff}
+#art{display:block;width:100%;aspect-ratio:1;border-radius:12px;background:#000;box-shadow:0 12px 26px rgba(0,0,0,.5);outline:0 solid var(--acc);transition:outline-width .25s}
+#art.hit{outline-width:3px;transition:none}
+.np .tt{font-weight:700;font-size:clamp(18px,4.4vw,24px);line-height:1.2;overflow-wrap:anywhere}.np .ar{color:#a9b6d6;margin-top:2px}
+.np input[type=range]{width:100%;accent-color:var(--acc);margin:16px 0 0;height:28px}
+.times{display:flex;justify-content:space-between;font-size:13px;color:#a9b6d6;font-variant-numeric:tabular-nums}
+.tr{display:flex;gap:12px;justify-content:center;margin-top:10px}
+.tr button{width:56px;height:56px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;cursor:pointer}
+.tr button.main{width:66px;height:66px;background:#fff;color:#0b1632}
+.tr button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}.tr svg{width:26px;height:26px;fill:currentColor}
+.chips{max-width:760px;margin:12px auto 0;display:flex;flex-wrap:wrap;gap:8px}
+.chip{font-size:13px;padding:5px 11px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--mute);white-space:nowrap}
+.chip.ok{color:var(--ok);border-color:currentColor}.chip.warn{color:var(--warn);border-color:currentColor}
+#note{max-width:760px;margin:10px auto 0;font-size:15px;min-height:1.5em}
+@media(max-width:560px){.screen{grid-template-columns:minmax(0,1fr)}.np{text-align:center}}
+</style>
+<section class="unit" aria-label="Vista previa de la pantalla del carro">
+  <div class="bezel"><div class="screen">
+    <canvas id="art" width="512" height="512" aria-label="Portada que se manda a CarPlay"></canvas>
+    <div class="np">
+      <div class="tt" id="tt">Sin video</div>
+      <div class="ar" id="ar">CarFrame</div>
+      <input type="range" id="seek" min="0" max="1" step="0.1" value="0" aria-label="Posición">
+      <div class="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
+      <div class="tr">
+        <button id="bk" aria-label="Atrás 10 segundos"><svg viewBox="0 0 24 24"><path d="M11 6v12L2.5 12zM21 6v12l-8.5-6z"/></svg></button>
+        <button id="pp" class="main" aria-label="Reproducir"><svg viewBox="0 0 24 24" id="ppi"><path d="M7 4.5v15L19.5 12z"/></svg></button>
+        <button id="fw" aria-label="Adelante 10 segundos"><svg viewBox="0 0 24 24"><path d="M13 6v12l8.5-6zM3 6v12l8.5-6z"/></svg></button>
+      </div>
+    </div>
+  </div></div>
+  <div class="chips">
+    <span class="chip" id="cms">Media Session…</span><span class="chip" id="cframe">…</span>
+    <span class="chip" id="cfps">0 cuadros/s</span><span class="chip" id="cgps">Modo seguro: espera Play</span><span class="chip" id="cwake">Pantalla: espera Play</span>
+  </div>
+  <p id="note" role="status"></p>
+</section>
+
+<style>
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+.btn{min-height:48px;padding:0 18px;border-radius:12px;border:0;background:var(--acc);color:#fff;font:600 16px system-ui,-apple-system,sans-serif;display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.btn.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn:focus-within,.btn:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.btn input{position:absolute;width:1px;height:1px;opacity:0}
+#srcBox{margin-top:14px}#vid{width:100%;max-height:240px;border-radius:12px;background:#000;display:block}
+.hint{font-size:14px;color:var(--mute);margin:12px 0 0}
+.link{display:flex;gap:10px;margin-top:12px}.link input{flex:1;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 14px;font:16px system-ui,-apple-system,sans-serif}
+.link input:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+</style>
+<section class="band"><div class="wrap">
+  <h2>Fuente</h2>
+  <div class="card">
+    <div class="row">
+      <label class="btn">Elegir video<input type="file" id="fv" accept="video/*"></label>
+      <button class="btn alt" id="test">Modo prueba</button>
+      <label class="btn alt">Subtítulos<input type="file" id="fs" accept=".srt,.vtt,text/vtt,text/plain"></label>
+    </div>
+    <form class="link" id="lf"><input type="url" id="lu" placeholder="https://…/video.mp4" aria-label="Link directo a un video" autocomplete="off" autocapitalize="off"><button class="btn alt" type="submit">Cargar link</button></form>
+    <p class="hint" id="subInfo">Usa videos de Fotos o Archivos, o un link directo (.mp4, .webm o .m3u8) de un sitio que dé permiso de leer sus cuadros (CORS), como Internet Archive o Wikimedia Commons. Los links solo jalan con CarFrame abierta fuera de Claude. YouTube, Vimeo y Netflix no se pueden. El modo prueba mide cada cuánto refresca tu radio.</p>
+    <div id="srcBox" hidden><video id="vid" playsinline preload="auto"></video></div>
+    <audio id="aud" preload="auto"></audio>
+  </div>
+</div></section>
+
+<style>
+.set{display:grid;gap:18px}
+.f{display:grid;gap:6px}.f>span{display:flex;justify-content:space-between;gap:10px;font-weight:600}.f b{font-weight:600;color:var(--acc);font-variant-numeric:tabular-nums;white-space:nowrap}
+.f input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+.seg{display:flex;background:var(--line);border-radius:12px;padding:3px;gap:3px}
+.seg button{flex:1;min-height:44px;border:0;border-radius:9px;background:transparent;color:var(--ink);font:600 15px system-ui,-apple-system,sans-serif;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.tg{display:flex;gap:14px;align-items:flex-start;cursor:pointer}.tg span{display:grid;font-weight:600}.tg small{font-weight:400;font-size:14px}
+.tg input{appearance:none;flex:none;width:50px;height:30px;border-radius:99px;background:var(--line);position:relative;margin:0;cursor:pointer;transition:background .2s}
+.tg input::before{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s}
+.tg input:checked{background:var(--acc)}.tg input:checked::before{transform:translateX(20px)}.tg input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+</style>
+<section class="band"><div class="wrap">
+  <h2>Ajustes del experimento</h2>
+  <div class="card set">
+    <label class="f"><span>Cada cuánto cambia la imagen <b id="ivV"></b></span><input type="range" id="iv" min="250" max="5000" step="250"></label>
+    <div class="f"><span>Tamaño de la portada</span><div class="seg" data-k="size"><button data-v="256">256</button><button data-v="384">384</button><button data-v="512">512</button><button data-v="768">768</button></div></div>
+    <div class="f"><span>Encaje del video</span><div class="seg" data-k="fit"><button data-v="contain">Completo</button><button data-v="cover">Recortado</button></div></div>
+    <label class="f"><span>Calidad JPEG <b id="qV"></b></span><input type="range" id="q" min="0.3" max="0.95" step="0.05"></label>
+    <div class="f"><span>Tipo de imagen</span><div class="seg" data-k="url"><button data-v="blob">Blob URL</button><button data-v="data">Data URL</button></div></div>
+    <label class="tg"><input type="checkbox" id="force"><span>Forzar refresco<small>Cambia un carácter invisible del título en cada cuadro, por si CarPlay solo actualiza la portada cuando cambia la "canción".</small></span></label>
+    <label class="tg"><input type="checkbox" id="burn"><span>Subtítulos en la imagen<small>Los dibuja abajo de la portada.</small></span></label>
+    <label class="tg"><input type="checkbox" id="subT"><span>Subtítulos en el título<small>El renglón grande del radio muestra lo que se dice.</small></span></label>
+    <label class="tg"><input type="checkbox" id="timeA"><span>Tiempo en el artista<small>Pone "1:23 / 45:00" en el segundo renglón.</small></span></label>
+    <label class="tg"><input type="checkbox" id="sep"><span>Sonido por audio aparte<small>Reproduce el sonido con un reproductor de audio y el video en silencio. Pruébalo si CarPlay no toma la página como música.</small></span></label>
+    <label class="tg"><input type="checkbox" id="safe"><span>Modo seguro con GPS<small>Si el iPhone detecta más de 8 km/h, congela la imagen y deja solo el audio.</small></span></label>
+  </div>
+</div></section>
+
+<style>
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0}
+.stats div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.stats dt{font-size:13px;color:var(--mute)}.stats dd{margin:2px 0 0;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+#err{font-size:14px;color:var(--warn);margin:10px 0 0;overflow-wrap:anywhere}
+</style>
+<section class="band"><div class="wrap">
+  <h2>Lo que está pasando</h2>
+  <dl class="stats">
+    <div><dt>Cuadros enviados</dt><dd id="sN">0</dd></div>
+    <div><dt>Ritmo real</dt><dd id="sF">0.0/s</dd></div>
+    <div><dt>Peso de la portada</dt><dd id="sK">0 KB</dd></div>
+    <div><dt>Tarda en codificar</dt><dd id="sT">0 ms</dd></div>
+  </dl>
+  <p id="err"></p>
+</div></section>
+
+<style>
+.help ol,.help ul{padding-left:1.3em;margin:0 0 18px}.help li{margin:6px 0;max-width:68ch}.help h3{font-size:17px;margin:0 0 8px}
+footer{padding:0 max(5vw,16px) 40px;font-size:13px;color:var(--mute)}
+</style>
+<section class="band help"><div class="wrap">
+  <h2>Cómo probarlo</h2>
+  <ol>
+    <li>Estaciónate, conecta el iPhone y deja CarPlay abierto.</li>
+    <li>Abre esta página en el iPhone. Si la abriste desde la app de Claude y no sale nada en el radio, ábrela en Safari.</li>
+    <li>Empieza con <b>Modo prueba</b>. En el radio abre "Reproduciendo" o fíjate en el widget del tablero.</li>
+    <li>Compara el número de la portada en el radio con el del celular. Si en el radio va #1, #2, #3, aguanta el ritmo. Si brinca (#3, #7, #12), ese es su límite real. Baja el intervalo hasta que empiece a brincar.</li>
+    <li>Ya que sepas el límite, elige un video tuyo y ponle ese intervalo.</li>
+  </ol>
+  <h3>Si la portada no cambia</h3>
+  <ul>
+    <li>Activa <b>Forzar refresco</b>, cambia a <b>Data URL</b> y sube el intervalo a 2 o 3 segundos.</li>
+    <li>Si el título cambia pero la imagen no, CarPlay está guardando la portada en caché. Prueba con tamaño 256.</li>
+    <li>Si "Reproduciendo" ni siquiera muestra la página, revisa el chip de marco. Dentro del visor de Claude se bloquean el GPS y la pantalla encendida, y tal vez también Now Playing. Pídele a Claude el archivo para abrirlo como página completa.</li>
+    <li>Si el celular se bloquea, Safari congela la página. Déjala abierta y con la pantalla prendida.</li>
+    <li>Para usar links: sube este archivo gratis a Netlify Drop o GitHub Pages y ábrelo desde ese link en Safari. Si el sitio del video no da permiso (CORS), suena pero la portada se queda fija.</li>
+  </ul>
+</div></section>
+<footer><div class="wrap">CarFrame · experimento escolar. Mirar video mientras manejas es peligroso y te pueden multar.</div></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const vid=$('vid'),aud=$('aud'),cv=$('art'),cx=cv.getContext('2d');
+const S={iv:1000,size:512,fit:'contain',q:0.7,url:'blob',force:true,burn:true,subT:false,timeA:true,sep:false,safe:true};
+try{Object.assign(S,JSON.parse(localStorage.getItem('carframe.v1')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('carframe.v1',JSON.stringify(S))}catch(e){}};
+const hasMS='mediaSession' in navigator&&typeof MediaMetadata!=='undefined';
+let mode=null,fileURL=null,isLink=false,tainted=false,taintSent=false,retried=false,cspHit=false,wav=null,baseTitle='Sin video',cues=[],sent=0,busy=false,dirty=false,flip=false,moving=false,movingSent=false,seeking=false,gpsId=null,lock=null,timer=null;
+const urls=[],stamps=[];
+
+const note=t=>{$('note').textContent=t};
+const chip=(id,t,c='')=>{const e=$('c'+id);e.textContent=t;e.className='chip '+c};
+const master=()=>(mode==='test'||S.sep)?aud:vid;
+const dur=()=>{const d=master().duration;return isFinite(d)?d:0};
+const fmt=s=>{s=Math.max(0,s|0);const h=s/3600|0,m=(s%3600)/60|0,x=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${x}`:`${m}:${x}`};
+const curCue=()=>{const t=master().currentTime;const c=cues.find(c=>c.s<=t&&t<=c.e);return c?c.t:''};
+
+let framed=true;try{framed=window.top!==window.self}catch(e){}
+chip('ms',hasMS?'Media Session lista':'Sin Media Session: usa Safari en iPhone',hasMS?'ok':'warn');
+chip('frame',framed?'Dentro de un marco':'Página completa',framed?'warn':'ok');
+
+/* ---------- dibujo ---------- */
+function resize(){cv.width=cv.height=S.size}
+function card(a,b){const W=S.size;cx.fillStyle='#10141f';cx.fillRect(0,0,W,W);cx.fillStyle='#fff';cx.textAlign='center';cx.textBaseline='middle';cx.font=`700 ${W*.075}px system-ui,-apple-system,sans-serif`;cx.fillText(a,W/2,W*.45);cx.fillStyle='rgba(255,255,255,.65)';cx.font=`500 ${W*.045}px system-ui,-apple-system,sans-serif`;cx.fillText(b,W/2,W*.56)}
+function drawTest(){
+  const W=S.size,n=sent+1,d=new Date();
+  cx.fillStyle=`hsl(${(n*47)%360} 55% 24%)`;cx.fillRect(0,0,W,W);
+  cx.textAlign='center';cx.textBaseline='middle';cx.fillStyle='rgba(255,255,255,.75)';
+  cx.font=`500 ${W*.045}px system-ui,-apple-system,sans-serif`;cx.fillText('CarFrame · prueba de refresco',W/2,W*.12);
+  cx.fillStyle='#fff';cx.font=`800 ${W*.27}px system-ui,-apple-system,sans-serif`;cx.fillText('#'+n,W/2,W*.42);
+  cx.font=`600 ${W*.075}px ui-monospace,Menlo,monospace`;cx.fillText(d.toTimeString().slice(0,8)+'.'+(d.getMilliseconds()/100|0),W/2,W*.64);
+  for(let i=0;i<10;i++){cx.fillStyle=i===n%10?'#ff375f':'rgba(255,255,255,.18)';cx.fillRect(W*.08+i*W*.086,W*.8,W*.07,W*.07)}
+}
+function caption(text){
+  const W=S.size,fs=W*.055;cx.font=`700 ${fs}px system-ui,-apple-system,sans-serif`;cx.textAlign='center';cx.textBaseline='alphabetic';
+  const lines=[];let line='';
+  for(const w of text.split(/\s+/)){const t=line?line+' '+w:w;if(cx.measureText(t).width>W*.9&&line){lines.push(line);line=w}else line=t}
+  if(line)lines.push(line);
+  cx.lineJoin='round';cx.lineWidth=fs*.2;cx.strokeStyle='rgba(0,0,0,.9)';cx.fillStyle='#fff';
+  lines.slice(-3).forEach((l,i,a)=>{const y=W-W*.05-(a.length-1-i)*fs*1.2;cx.strokeText(l,W/2,y);cx.fillText(l,W/2,y)});
+}
+function drawVideo(){
+  const W=S.size,vw=vid.videoWidth,vh=vid.videoHeight;if(!vw)return false;
+  cx.fillStyle='#000';cx.fillRect(0,0,W,W);
+  if(S.fit==='cover'){const s=Math.min(vw,vh);cx.drawImage(vid,(vw-s)/2,(vh-s)/2,s,s,0,0,W,W)}
+  else{const r=vw/vh,dw=r>1?W:W*r,dh=r>1?W/r:W;cx.drawImage(vid,(W-dw)/2,(W-dh)/2,dw,dh)}
+  if(S.burn){const c=curCue();if(c)caption(c)}
+  return true;
+}
+
+/* ---------- envío a Now Playing ---------- */
+function setMeta(src){
+  flip=!flip;const m=master(),cue=curCue();
+  let title=mode==='test'?`Prueba #${sent+1}`:(S.subT&&cue?cue:baseTitle);
+  if(S.force)title+=flip?'⁠':'​';
+  const artist=S.timeA?`${fmt(m.currentTime)} / ${fmt(dur())}`:'CarFrame';
+  $('tt').textContent=title;$('ar').textContent=artist;
+  if(!hasMS)return;
+  try{navigator.mediaSession.metadata=new MediaMetadata({title,artist,album:'CarFrame',artwork:[{src,sizes:`${S.size}x${S.size}`,type:'image/jpeg'}]})}catch(e){$('err').textContent='Metadata: '+e.message}
+  try{const d=dur();if(d>0)navigator.mediaSession.setPositionState({duration:d,playbackRate:m.playbackRate||1,position:Math.min(m.currentTime,d)})}catch(e){}
+}
+function done(src,bytes,t0){
+  setMeta(src);sent++;const now=performance.now();stamps.push(now);while(stamps.length&&now-stamps[0]>5000)stamps.shift();
+  const fps=stamps.length>1?(stamps.length-1)/((now-stamps[0])/1000):0;
+  $('sN').textContent=sent;$('sF').textContent=fps.toFixed(1)+'/s';$('sK').textContent=Math.round(bytes/1024)+' KB';$('sT').textContent=Math.round(now-t0)+' ms';
+  chip('fps',fps.toFixed(1)+' cuadros/s','ok');
+  cv.classList.add('hit');requestAnimationFrame(()=>requestAnimationFrame(()=>cv.classList.remove('hit')));
+  busy=false;
+}
+function push(){
+  if(busy)return;busy=true;const t0=performance.now();
+  try{
+    if(S.url==='data'){const d=cv.toDataURL('image/jpeg',S.q);done(d,d.length*.75,t0)}
+    else cv.toBlob(b=>{if(!b){busy=false;return}const u=URL.createObjectURL(b);urls.push(u);while(urls.length>4)URL.revokeObjectURL(urls.shift());done(u,b.size,t0)},'image/jpeg',S.q);
+  }catch(e){busy=false;if(e.name==='SecurityError'){tainted=true;resize();note('Ese sitio no deja leer los cuadros (CORS). Va a sonar, pero la portada se queda fija.')}else $('err').textContent='No se pudo leer el cuadro: '+e.message}
+}
+function tick(){
+  if(!mode)return;const m=master();
+  if(mode==='file'&&S.sep&&!aud.paused&&Math.abs(vid.currentTime-aud.currentTime)>.35)vid.currentTime=aud.currentTime;
+  updTime();
+  if(m.paused&&!dirty)return;dirty=false;
+  if(moving){if(!movingSent){card('Vas en movimiento','La imagen se pausó por seguridad');push();movingSent=true}return}
+  movingSent=false;
+  if(tainted){if(!taintSent){card('Solo audio','Ese sitio no deja leer los cuadros');push();taintSent=true}return}
+  if(mode==='test')drawTest();else if(vid.readyState<2||!drawVideo())return;
+  push();
+}
+const restart=()=>{clearInterval(timer);timer=setInterval(tick,Math.max(250,S.iv))};
+
+/* ---------- reproducción ---------- */
+function updTime(){const m=master(),d=dur();$('cur').textContent=fmt(m.currentTime);$('dur').textContent=fmt(d);$('seek').max=d||1;if(!seeking)$('seek').value=m.currentTime}
+function setPP(){const p=master().paused;$('ppi').innerHTML=p?'<path d="M7 4.5v15L19.5 12z"/>':'<path d="M6 4.5h4.5v15H6zM13.5 4.5H18v15h-4.5z"/>';$('pp').setAttribute('aria-label',p?'Reproducir':'Pausar');if(hasMS)navigator.mediaSession.playbackState=p?'paused':'playing'}
+function play(){
+  if(!mode){note('Primero elige un video o el modo prueba.');return}
+  master().play().then(()=>{note(tainted?'Suena, pero ese sitio no deja leer los cuadros (CORS): la portada se queda fija.':mode==='test'?'Prueba corriendo. Abre "Reproduciendo" en el radio.':'Reproduciendo. Abre "Reproduciendo" en el radio.');dirty=true}).catch(e=>note('El iPhone no dejó reproducir: '+e.message));
+  if(mode==='file'&&S.sep)vid.play().catch(()=>{});
+  wake();gps();
+}
+function pause(){vid.pause();aud.pause()}
+function seek(t){const m=master(),d=dur();m.currentTime=Math.max(0,d?Math.min(t,d):t);if(mode==='file'&&S.sep)vid.currentTime=m.currentTime;dirty=true;updTime()}
+const skip=s=>seek(master().currentTime+s);
+for(const el of[vid,aud]){
+  el.addEventListener('play',()=>{if(el===master()){setPP();if(el===aud&&mode==='file')vid.play().catch(()=>{})}});
+  el.addEventListener('pause',()=>{if(el===master()){setPP();if(el===aud)vid.pause()}});
+  el.addEventListener('timeupdate',()=>{if(el===master())updTime()});
+  el.addEventListener('seeked',()=>{dirty=true});
+}
+vid.addEventListener('loadeddata',()=>{dirty=true;tick()});
+$('pp').onclick=()=>master().paused?play():pause();
+$('bk').onclick=()=>skip(-10);$('fw').onclick=()=>skip(10);
+$('seek').oninput=()=>{seeking=true;$('cur').textContent=fmt(+$('seek').value)};
+$('seek').onchange=()=>{seek(+$('seek').value);seeking=false};
+if(hasMS){
+  const h={play,pause,previoustrack:()=>skip(-10),nexttrack:()=>skip(10),seekbackward:d=>skip(-(d.seekOffset||10)),seekforward:d=>skip(d.seekOffset||10),seekto:d=>seek(d.seekTime)};
+  for(const k in h)try{navigator.mediaSession.setActionHandler(k,h[k])}catch(e){}
+}
+
+/* ---------- fuentes ---------- */
+function makeWav(){
+  const sr=8000,n=sr*60,b=new Uint8Array(44+n),v=new DataView(b.buffer),w=(o,s)=>{for(let i=0;i<s.length;i++)b[o+i]=s.charCodeAt(i)};
+  w(0,'RIFF');v.setUint32(4,36+n,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr,true);v.setUint16(32,1,true);v.setUint16(34,8,true);w(36,'data');v.setUint32(40,n,true);
+  for(let i=0;i<n;i++){const t=i%sr;b[44+i]=128+(t<400?Math.round(Math.sin(2*Math.PI*1000*t/sr)*18*(1-t/400)):0)}
+  return URL.createObjectURL(new Blob([b],{type:'audio/wav'}));
+}
+function wireSound(){
+  if(mode!=='file')return;
+  vid.muted=S.sep;
+  if(S.sep){aud.src=fileURL;aud.loop=false}else{aud.removeAttribute('src');aud.load()}
+}
+function corsMode(on){for(const el of[vid,aud]){if(on)el.crossOrigin='anonymous';else el.removeAttribute('crossorigin')}}
+function loadSrc(src,title,link){
+  pause();if(fileURL&&!isLink)URL.revokeObjectURL(fileURL);
+  fileURL=src;isLink=link;tainted=false;taintSent=false;retried=false;cspHit=false;
+  mode='file';baseTitle=title;corsMode(link);vid.src=src;wireSound();
+  $('srcBox').hidden=false;$('tt').textContent=title;sent=0;$('err').textContent='';setPP();
+  note(link?'Cargando link…':'Listo. Dale Play.');
+}
+$('fv').onchange=e=>{const f=e.target.files[0];if(f)loadSrc(URL.createObjectURL(f),f.name.replace(/\.[^.]+$/,''),false)};
+$('lu').value=S.link||'';
+$('lf').onsubmit=e=>{
+  e.preventDefault();const u=$('lu').value.trim();
+  if(!/^https?:\/\//i.test(u)){note('Pega un link que empiece con https://');return}
+  S.link=u;save();
+  let name='Video del link';try{name=decodeURIComponent(new URL(u).pathname.split('/').pop()).replace(/\.[^.]+$/,'')||name}catch(x){}
+  loadSrc(u,name,true);
+};
+vid.addEventListener('canplay',()=>{if(isLink&&mode==='file'&&master().paused)note(tainted?'El link suena, pero ese sitio no deja leer los cuadros. Dale Play.':'Link listo. Dale Play.')});
+vid.addEventListener('error',()=>{
+  if(mode!=='file')return;
+  if(cspHit){note('Dentro del visor de Claude no se pueden cargar videos de otros sitios. Abre CarFrame desde Netlify o GitHub Pages.');return}
+  if(isLink&&!retried){retried=true;tainted=true;corsMode(false);vid.src=fileURL;wireSound();note('Ese sitio no da permiso de leer los cuadros (CORS). Probando solo con sonido…');return}
+  note(isLink?'No se pudo cargar el link. Revisa que sea directo a un .mp4, .webm o .m3u8.':'No se pudo abrir ese video.');
+});
+document.addEventListener('securitypolicyviolation',e=>{if(/media/.test(e.effectiveDirective||e.violatedDirective||'')){cspHit=true;note('Dentro del visor de Claude no se pueden cargar videos de otros sitios. Abre CarFrame desde Netlify o GitHub Pages.')}});
+$('test').onclick=()=>{
+  pause();mode='test';baseTitle='Prueba';wav=wav||makeWav();tainted=false;taintSent=false;corsMode(false);
+  aud.src=wav;aud.loop=true;vid.removeAttribute('src');vid.load();$('srcBox').hidden=true;sent=0;play();
+};
+$('fs').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const ts=s=>s.trim().replace(',','.').split(':').reverse().reduce((a,p,i)=>a+parseFloat(p)*60**i,0);
+  cues=[];
+  for(const blk of(await f.text()).replace(/\r/g,'').split(/\n\s*\n/)){
+    const ls=blk.split('\n'),i=ls.findIndex(l=>l.includes('-->'));if(i<0)continue;
+    const[a,b]=ls[i].split('-->'),t=ls.slice(i+1).join(' ').replace(/<[^>]+>/g,'').trim();
+    if(t)cues.push({s:ts(a),e:ts(b.trim().split(/\s/)[0]),t});
+  }
+  $('subInfo').textContent=cues.length?`${cues.length} subtítulos cargados de "${f.name}".`:'No encontré subtítulos en ese archivo.';dirty=true;
+};
+
+/* ---------- pantalla y GPS ---------- */
+async function wake(){
+  try{if(!navigator.wakeLock)throw 0;lock=await navigator.wakeLock.request('screen');chip('wake','Pantalla se queda prendida','ok')}
+  catch(e){chip('wake','Mantén la pantalla prendida tú','warn')}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&mode&&!master().paused)wake()});
+function gps(){
+  if(!S.safe||gpsId!==null)return;
+  if(!navigator.geolocation){chip('gps','GPS no disponible','warn');return}
+  try{gpsId=navigator.geolocation.watchPosition(p=>{
+    const v=p.coords.speed;if(v==null||v<0){moving=false;chip('gps','GPS sin velocidad todavía');return}
+    const k=v*3.6;moving=k>8;chip('gps',moving?`En movimiento · ${k|0} km/h`:`Detenido · ${k|0} km/h`,moving?'warn':'ok');dirty=true;
+  },()=>{gpsId=null;moving=false;chip('gps','GPS bloqueado aquí','warn')},{enableHighAccuracy:true,maximumAge:2000})}
+  catch(e){chip('gps','GPS bloqueado aquí','warn')}
+}
+function gpsOff(){if(gpsId!==null){try{navigator.geolocation.clearWatch(gpsId)}catch(e){}}gpsId=null;moving=false;chip('gps','Modo seguro apagado')}
+
+/* ---------- ajustes ---------- */
+const lbl=()=>{$('ivV').textContent=S.iv<1000?S.iv+' ms':(S.iv/1000).toFixed(S.iv%1000?2:0)+' s';$('qV').textContent=Math.round(S.q*100)+'%'};
+for(const k of['iv','q']){const el=$(k);el.value=S[k];el.oninput=()=>{S[k]=+el.value;save();lbl();if(k==='iv')restart();dirty=true}}
+for(const k of['force','burn','subT','timeA','sep','safe']){
+  const el=$(k);el.checked=!!S[k];
+  el.onchange=()=>{
+    const t=mode?master().currentTime:0,was=mode&&!master().paused;
+    if(k==='sep')pause();
+    S[k]=el.checked;save();dirty=true;
+    if(k==='sep'&&mode==='file'){wireSound();const m=master();m.addEventListener('loadedmetadata',()=>{m.currentTime=t;vid.currentTime=t;if(was)play()},{once:true});if(m===vid){vid.currentTime=t;if(was)play()}}
+    if(k==='safe')S.safe?(mode&&!master().paused&&gps()):gpsOff();
+  };
+}
+for(const g of document.querySelectorAll('.seg')){
+  const k=g.dataset.k,bs=[...g.querySelectorAll('button')];
+  const mark=()=>bs.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===String(S[k]))));
+  bs.forEach(b=>b.onclick=()=>{S[k]=k==='size'?+b.dataset.v:b.dataset.v;save();mark();if(k==='size'){resize();if(!mode)card('CarFrame','Elige un video o el modo prueba')}dirty=true;tick()});
+  mark();
+}
+lbl();resize();card('CarFrame','Elige un video o el modo prueba');restart();
+if(!S.safe)chip('gps','Modo seguro apagado');
+}
+</script>
+</body>
+</html>
