@@ -7,6 +7,10 @@
 <meta name="claude:search" content="Herramienta experimental para iPhone que toma cuadros de un video local y los manda como portada de la pantalla Reproduciendo (Now Playing) de CarPlay usando la API Media Session de Safari. Trae un modo de prueba que mide cada cuánto se actualiza la imagen en el radio, subtítulos SRT/VTT y control desde los botones del carro. Se ve como la pantalla de un estéreo de auto con la portada en vivo.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="CarFrame">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
 <style>
 /* VOICE: laboratorio de garage, preciso y juguetón. IDEA: la pantalla "Reproduciendo" de CarPlay en el tablero.
    PICTURE: un estéreo con la portada en vivo, igual a lo que verá el radio. COLOUR/TYPE: tablero negro, cristal azul nocturno, rojo de "Reproduciendo"; SF del sistema.
@@ -78,7 +82,10 @@ h1,h2{line-height:1.08;text-wrap:balance;margin:0}h2{font-size:22px;margin-botto
 .btn.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
 .btn:focus-within,.btn:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .btn input{position:absolute;width:1px;height:1px;opacity:0}
-#srcBox{margin-top:14px}#vid{width:100%;max-height:240px;border-radius:12px;background:#000;display:block}
+#srcBox{margin-top:14px}
+.pl{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:6px}
+.pl button{width:100%;min-height:44px;text-align:left;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:500 15px system-ui,-apple-system,sans-serif;cursor:pointer;overflow-wrap:anywhere}
+.pl button[aria-current=true]{border-color:var(--acc);color:var(--acc);font-weight:700}#vid{width:100%;max-height:240px;border-radius:12px;background:#000;display:block}
 .hint{font-size:14px;color:var(--mute);margin:12px 0 0}
 .link{display:flex;gap:10px;margin-top:12px}.link input{flex:1;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 14px;font:16px system-ui,-apple-system,sans-serif}
 .link input:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
@@ -87,13 +94,13 @@ h1,h2{line-height:1.08;text-wrap:balance;margin:0}h2{font-size:22px;margin-botto
   <h2>Fuente</h2>
   <div class="card">
     <div class="row">
-      <label class="btn">Elegir video<input type="file" id="fv" accept="video/*"></label>
+      <label class="btn">Elegir videos<input type="file" id="fv" accept="video/*" multiple></label>
       <button class="btn alt" id="test">Modo prueba</button>
       <label class="btn alt">Subtítulos<input type="file" id="fs" accept=".srt,.vtt,text/vtt,text/plain"></label>
     </div>
     <form class="link" id="lf"><input type="url" id="lu" placeholder="https://…/video.mp4" aria-label="Link directo a un video" autocomplete="off" autocapitalize="off"><button class="btn alt" type="submit">Cargar link</button></form>
-    <p class="hint" id="subInfo">Usa videos de Fotos o Archivos, o un link directo (.mp4, .webm o .m3u8) de un sitio que dé permiso de leer sus cuadros (CORS), como Internet Archive o Wikimedia Commons. Los links solo jalan con CarFrame abierta fuera de Claude. YouTube, Vimeo y Netflix no se pueden. El modo prueba mide cada cuánto refresca tu radio.</p>
-    <div id="srcBox" hidden><video id="vid" playsinline preload="auto"></video></div>
+    <p class="hint" id="subInfo">Usa uno o varios videos de Fotos o Archivos (si eliges varios, pasa solo al siguiente), o un link directo (.mp4, .webm o .m3u8) de un sitio que dé permiso de leer sus cuadros (CORS), como Internet Archive o Wikimedia Commons. Los links solo jalan con CarFrame abierta fuera de Claude. YouTube, Vimeo y Netflix no se pueden. El modo prueba mide cada cuánto refresca tu radio.</p>
+    <div id="srcBox" hidden><ol class="pl" id="pl" hidden aria-label="Lista de videos"></ol><video id="vid" playsinline preload="auto"></video></div>
     <audio id="aud" preload="auto"></audio>
   </div>
 </div></section>
@@ -256,7 +263,9 @@ function tick(){
   if(mode==='test')drawTest();else if(vid.readyState<2||!drawVideo())return;
   push();
 }
-const restart=()=>{clearInterval(timer);timer=setInterval(tick,Math.max(250,S.iv))};
+let next=0;
+function loop(){tick();const now=performance.now();next+=Math.max(250,S.iv);if(next<now)next=now;timer=setTimeout(loop,next-now)}
+const restart=()=>{clearTimeout(timer);next=performance.now();loop()};
 
 /* ---------- reproducción ---------- */
 function updTime(){const m=master(),d=dur();$('cur').textContent=fmt(m.currentTime);$('dur').textContent=fmt(d);$('seek').max=d||1;if(!seeking)$('seek').value=m.currentTime}
@@ -282,7 +291,7 @@ $('bk').onclick=()=>skip(-10);$('fw').onclick=()=>skip(10);
 $('seek').oninput=()=>{seeking=true;$('cur').textContent=fmt(+$('seek').value)};
 $('seek').onchange=()=>{seek(+$('seek').value);seeking=false};
 if(hasMS){
-  const h={play,pause,previoustrack:()=>skip(-10),nexttrack:()=>skip(10),seekbackward:d=>skip(-(d.seekOffset||10)),seekforward:d=>skip(d.seekOffset||10),seekto:d=>seek(d.seekTime)};
+  const h={play,pause,previoustrack:()=>list.length>1&&mode==='file'&&!isLink?go(idx-1,true):skip(-10),nexttrack:()=>list.length>1&&mode==='file'&&!isLink?go(idx+1,true):skip(10),seekbackward:d=>skip(-(d.seekOffset||10)),seekforward:d=>skip(d.seekOffset||10),seekto:d=>seek(d.seekTime)};
   for(const k in h)try{navigator.mediaSession.setActionHandler(k,h[k])}catch(e){}
 }
 
@@ -301,18 +310,34 @@ function wireSound(){
 }
 function corsMode(on){for(const el of[vid,aud]){if(on)el.crossOrigin='anonymous';else el.removeAttribute('crossorigin')}}
 function loadSrc(src,title,link){
-  pause();if(fileURL&&!isLink)URL.revokeObjectURL(fileURL);
+  pause();
   fileURL=src;isLink=link;tainted=false;taintSent=false;retried=false;cspHit=false;
   mode='file';baseTitle=title;corsMode(link);vid.src=src;wireSound();
   $('srcBox').hidden=false;$('tt').textContent=title;sent=0;$('err').textContent='';setPP();
   note(link?'Cargando link…':'Listo. Dale Play.');
 }
-$('fv').onchange=e=>{const f=e.target.files[0];if(f)loadSrc(URL.createObjectURL(f),f.name.replace(/\.[^.]+$/,''),false)};
+let list=[],idx=0;
+const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function clearList(){list.forEach(x=>URL.revokeObjectURL(x.u));list=[];idx=0;renderPL()}
+function renderPL(){const pl=$('pl');pl.hidden=list.length<2;pl.innerHTML=list.map((x,i)=>`<li><button type="button" data-i="${i}" aria-current="${i===idx}">${i+1}. ${esc(x.n)}</button></li>`).join('')}
+function go(i,auto){
+  if(!list.length)return;idx=(i+list.length)%list.length;renderPL();
+  loadSrc(list[idx].u,list[idx].n,false);
+  if(auto)master().addEventListener('loadeddata',()=>play(),{once:true});
+}
+$('pl').onclick=e=>{const b=e.target.closest('button');if(b)go(+b.dataset.i,true)};
+$('fv').onchange=e=>{
+  const fs=[...e.target.files];if(!fs.length)return;
+  clearList();list=fs.map(f=>({u:URL.createObjectURL(f),n:f.name.replace(/\.[^.]+$/,'')}));
+  go(0,false);if(list.length>1)note(`${list.length} videos en la lista. Dale Play; al terminar uno pasa solo al siguiente.`);
+  e.target.value='';
+};
+for(const el of[vid,aud])el.addEventListener('ended',()=>{if(el===master()&&mode==='file'&&!isLink&&idx<list.length-1)go(idx+1,true)});
 $('lu').value=S.link||'';
 $('lf').onsubmit=e=>{
   e.preventDefault();const u=$('lu').value.trim();
   if(!/^https?:\/\//i.test(u)){note('Pega un link que empiece con https://');return}
-  S.link=u;save();
+  S.link=u;save();clearList();
   let name='Video del link';try{name=decodeURIComponent(new URL(u).pathname.split('/').pop()).replace(/\.[^.]+$/,'')||name}catch(x){}
   loadSrc(u,name,true);
 };
